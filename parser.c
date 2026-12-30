@@ -354,7 +354,8 @@ static Value primary(Parser *p) {
   }
   if (take(p, "@")) {
     Binding *b = p->tok->kind == TOK_NAME ? find(p, p->tok->text) : NULL;
-    if (b && !b->routine) {
+    if ((b && !b->routine) || (p->owner && p->tok->kind == TOK_NAME &&
+                               (at(p, "self") || implicit_member(p, p->tok->text)))) {
       Value v = writable(p);
       return value(pointer_type(p, v.type), v.box);
     }
@@ -413,11 +414,14 @@ static Value primary(Parser *p) {
   }
   Text n = name(p);
   Binding *b = find(p, n);
+  if (implicit_member(p, n)) {
+    if (p->result && eq(n, p->routine->name) && !at(p, "(")) {
+      return variable(p, p->result);
+    }
+    return class_member(p, value(&p->owner->type, "$self"), n, 0);
+  }
   if (b && b->alias && b->type && b->type->object) {
     return construct(p, b->type->object);
-  }
-  if (!b && p->owner && member(p->owner, n)) {
-    return class_member(p, value(&p->owner->type, "$self"), n, 0);
   }
   if (!b) {
     b = host_import(p, n);
@@ -576,7 +580,10 @@ static Value designator(Parser *p) {
     return indexed(p, value(&p->owner->type, "$self"));
   }
   Text n = name(p);
-  if (p->owner && !find(p, n) && member(p->owner, n)) {
+  if (implicit_member(p, n)) {
+    if (p->result && eq(n, p->routine->name) && !at(p, "(")) {
+      return indexed(p, variable(p, p->result));
+    }
     return indexed(p, class_member(p, value(&p->owner->type, "$self"), n, 0));
   }
   Binding *b = find(p, n);
@@ -783,8 +790,10 @@ static void action(Parser *p) {
     emit(p, fmt(p, "%s%s=%s;", v.code, up ? "+" : "-", step.code));
   } else if (!at(p, ";")) {
     Binding *b = p->tok->kind == TOK_NAME ? find(p, p->tok->text) : NULL;
-    if (!b && p->tok->kind == TOK_NAME &&
-        !(p->owner && (at(p, "self") || member(p->owner, p->tok->text)))) {
+    if (p->tok->kind == TOK_NAME && p->owner &&
+        (at(p, "self") || implicit_member(p, p->tok->text))) {
+      b = NULL;
+    } else if (!b && p->tok->kind == TOK_NAME) {
       Text n = name(p);
       b = host_import(p, n);
       if (!b && builtin_statement(p, n)) {

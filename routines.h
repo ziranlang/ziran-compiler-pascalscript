@@ -1,3 +1,31 @@
+/* Both global routines and methods evaluate Result after pending cleanup. */
+static void routine_body(Parser *p) {
+  Binding *r = p->routine;
+  int function = r->type != &nothing;
+  struct FlowLabel *outer_labels = p->labels;
+  p->labels = NULL;
+  if (function) {
+    p->result = declare(p, "result");
+    p->result->type = r->type;
+    storage(p, p->result, r->type->initial);
+  }
+  declarations(p);
+  need(p, "begin");
+  /* Read Result after every pending finally block has completed. */
+  if (function) {
+    emit(p, "$exit:{");
+  }
+  sequence(p, "end");
+  need(p, ";");
+  if (function) {
+    emit(p, fmt(p, "}return %s.v;", p->result->id));
+  }
+  emit(p, "}\n");
+  p->names = p->scope;
+  p->labels = outer_labels;
+  p->scope = p->routine = p->result = NULL;
+}
+
 static void routine(Parser *p) {
   int function = take(p, "function");
   if (!function) {
@@ -77,26 +105,5 @@ static void routine(Parser *p) {
     p->scope = p->routine = NULL;
     return;
   }
-  struct FlowLabel *outer_labels = p->labels;
-  p->labels = NULL;
-  if (function) {
-    p->result = declare(p, "result");
-    p->result->type = r->type;
-    storage(p, p->result, r->type->initial);
-  }
-  declarations(p);
-  need(p, "begin");
-  /* Read Result after every pending finally block has completed. */
-  if (function) {
-    emit(p, "$exit:{");
-  }
-  sequence(p, "end");
-  need(p, ";");
-  if (function) {
-    emit(p, fmt(p, "}return %s.v;", p->result->id));
-  }
-  emit(p, "}\n");
-  p->names = p->scope;
-  p->labels = outer_labels;
-  p->scope = p->routine = p->result = NULL;
+  routine_body(p);
 }

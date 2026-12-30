@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
                            ('open-array.ps', '0/1/true\ntrue\n'),
                            ('flow.ps', 'cleanup\n4\n'),
                            ('pointers.ps', 'empty\n42/42\n42\n'),
-                           ('accessors.ps', '42\ndifferent\ninvalid\n'),
+                           ('accessors.ps', '42/0\ndifferent\ninvalid\n'),
                            ('classes.ps', '42\n41\nchild\nbase\nnil\n'),
                            ('unit-main.ps', 'init\n42\nfinish\n'),
                            ('division.ps', '3/-3/3.5/3.5\nzero\n'),

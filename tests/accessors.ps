@@ -1,3 +1,4 @@
+var stored: Integer;
 type
   Scale = class
   private
@@ -9,14 +10,15 @@ type
   end;
   Other = class end;
 function Scale.GetValue: Integer;
-begin Result := Self.stored end;
+begin GetValue := stored end;
 procedure Scale.SetValue(x: Integer);
-begin Self.stored := x * 2 end;
+var ptr: ^Integer;
+begin ptr := @stored; ptr^ := x * 2 end;
 var s: Scale; o: Other;
 begin
   s := Scale.Create;
   s.Value := 21;
-  WriteLn(s.Value);
+  WriteLn(s.Value, '/', stored);
   if not (s is Other) then WriteLn('different');
   try o := s as Other except WriteLn('invalid') end;
   s.Free; o.Free

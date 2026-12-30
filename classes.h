@@ -33,6 +33,19 @@ static Member *member(PsClass *c, Text n) {
   return NULL;
 }
 
+/* Method locals take precedence over the receiver, then unit globals. */
+static int implicit_member(Parser *p, Text n) {
+  if (!p->owner || !member(p->owner, n)) {
+    return 0;
+  }
+  for (Binding *b = p->names; b != p->scope; b = b->outer) {
+    if (eq(b->name, n)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static Member *add_member(Parser *p, PsClass *c, Text n, int kind, int visibility) {
   Member *prev = member(c, n);
   if (prev && prev->owner == c) {

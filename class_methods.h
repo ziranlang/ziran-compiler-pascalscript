@@ -24,32 +24,12 @@ static void implement_method(Parser *p) {
   p->owner = c;
   p->method = m;
   p->routine = &body;
-  struct FlowLabel *outer = p->labels;
-  p->labels = NULL;
   emit(p, fmt(p, "function %s($self:any", body.id));
   for (Binding *a = body.params; a; a = a->next) {
     emit(p, fmt(p, ",%s:{v:%s}", a->id, a->type->normalized));
   }
   emit(p, fmt(p, "):%s{", body.type->normalized));
-  if (function) {
-    p->result = declare(p, "result");
-    p->result->type = body.type;
-    storage(p, p->result, body.type->initial);
-  }
-  declarations(p);
-  need(p, "begin");
-  if (function) {
-    emit(p, "$exit:{");
-  }
-  sequence(p, "end");
-  need(p, ";");
-  if (function) {
-    emit(p, fmt(p, "}return %s.v;", p->result->id));
-  }
-  emit(p, "}\n");
-  p->names = p->scope;
-  p->labels = outer;
-  p->scope = p->routine = p->result = NULL;
+  routine_body(p);
   p->owner = NULL;
   p->method = NULL;
   m->implemented = 1;

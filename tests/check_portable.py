@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory(prefix='ps-portable-') as directory:
     for name, expected in [('branches.ps', b'edge\n1\n3\nfour\nedge\n'),
                            ('flow.ps', b'cleanup\n4\n'),
                            ('pointers.ps', b'empty\n42/42\n42\n'),
+                           ('accessors.ps', b'42/0\ndifferent\ninvalid\n'),
                            ('classes.ps', b'42\n41\nchild\nbase\nnil\n'),
                            ('unit-external.ps', b'42\n'),
                            ('sdk/pascalscript/counters.script', b'bins=5/7\n'),
