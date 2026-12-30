@@ -13,6 +13,7 @@ UNITS = ("ps_lexer.c", "ps_bindings.c", "parser.c")
 GUEST_SOURCES = ()
 EXPORTS = ("pascalscript_language", "ps_bindings_load", "ps_lex")
 REQUIRES = ("typescript",)
+PORTABLE_REQUIRES = REQUIRES + ("c99",)
 FIXTURES = (
     ("pascalscript-frontend", "tests/loops.ps", lambda p, o: "sum=14, fact=120\n-2/-1\n"),
 )
