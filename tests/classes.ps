@@ -1,0 +1,39 @@
+type
+  TBase = class
+  private
+    FValue: Integer;
+  protected
+    procedure Bump;
+  public
+    constructor Create(N: Integer);
+    function ReadValue: Integer; virtual;
+    destructor Destroy; virtual;
+  published
+    property Value: Integer read FValue write FValue;
+  end;
+  TChild = class(TBase)
+  public
+    function ReadValue: Integer; override;
+    destructor Destroy; override;
+  end;
+constructor TBase.Create(N: Integer);
+begin inherited Create; FValue := N end;
+procedure TBase.Bump;
+begin Inc(FValue) end;
+function TBase.ReadValue: Integer;
+begin Result := FValue end;
+function TChild.ReadValue: Integer;
+begin Bump; Result := inherited ReadValue + 1 end;
+destructor TBase.Destroy;
+begin WriteLn('base'); inherited Destroy end;
+destructor TChild.Destroy;
+begin WriteLn('child'); inherited Destroy end;
+var b: TBase; c: TChild;
+begin
+  b := TChild.Create(5);
+  if b is TChild then begin
+    c := b as TChild; c.Value := 40;
+    WriteLn(b.ReadValue()); WriteLn(c.Value)
+  end;
+  b.Free; b := nil; if b = nil then WriteLn('nil')
+end.

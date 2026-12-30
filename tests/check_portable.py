@@ -21,10 +21,16 @@ with tempfile.TemporaryDirectory(prefix='ps-portable-') as directory:
     run(sys.executable, compiler / 'tools/bootstrap.py', '--languages', 'pascalscript',
         '-o', portable)
     for name, expected in [('branches.ps', b'edge\n1\n3\nfour\nedge\n'),
+                           ('flow.ps', b'cleanup\n4\n'),
+                           ('pointers.ps', b'empty\n42/42\n42\n'),
+                           ('classes.ps', b'42\n41\nchild\nbase\nnil\n'),
+                           ('unit-external.ps', b'42\n'),
+                           ('sdk/pascalscript/counters.script', b'bins=5/7\n'),
+                           ('unit-main.ps', b'init\n42\nfinish\n'),
                            ('division.ps', b'3/-3/3.5/3.5\nzero\n')]:
         args = ['build', fixtures / name, '--target', 'zx', '-o']
-        native = work / (name + '-native.zx')
-        guest = work / (name + '-portable.zx')
+        native = work / (Path(name).name + '-native.zx')
+        guest = work / (Path(name).name + '-portable.zx')
         run(host, *args, native)
         run(host, 'run', portable, '--', *args, guest)
         assert native.read_bytes() == guest.read_bytes(), name

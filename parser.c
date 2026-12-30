@@ -15,9 +15,12 @@ struct Kind {
   Text name, normalized, initial;
   Kind *element;
   int low, count;
+  Kind *target, *next_pointer, *base;
+  struct PsClass *object;
 };
 
-static Kind integer = {.name = "Integer", .normalized = "number", .initial = "0"},
+static Kind nil_type = {.name = "nil", .normalized = "any", .initial = "null"},
+            integer = {.name = "Integer", .normalized = "number", .initial = "0"},
             real = {.name = "Real", .normalized = "number", .initial = "0"},
             boolean = {.name = "Boolean", .normalized = "boolean", .initial = "false"},
             string = {.name = "String", .normalized = "string", .initial = "\"\""},
@@ -29,12 +32,12 @@ struct Binding {
   Text name, id, declaration, spelling, constant;
   Kind *type;
   Binding *outer, *params, *next;
-  int routine, readonly, reference, alias, host, forward;
+  int routine, readonly, reference, alias, host, forward, exported;
 };
 
 typedef struct {
   Kind *type;
-  Text code, box;
+  Text code, box, setter;
 } Value;
 
 typedef struct {
@@ -42,7 +45,12 @@ typedef struct {
   Binding *names, *scope, *routine, *result;
   unsigned serial, loops, depth;
   size_t used, capacity;
-  int division;
+  int division, interface_section;
+  Kind *pointers;
+  struct PsClass *classes, *owner;
+  struct Member *method;
+  struct FlowLabel *labels;
+  unsigned flow_id;
   unsigned builtin_flags;
   struct Aggregate *aggregates;
   struct Callback *callbacks;
@@ -160,14 +168,45 @@ static int same_type(Kind *a, Kind *b) {
   return 1;
 }
 
+static int compatible_reference(Kind *expected, Kind *actual) {
+  if (actual == &nil_type) {
+    return expected->target || expected->object || eq(expected->name, "callback");
+  }
+  for (Kind *t = actual->base; t; t = t->base) {
+    if (t == expected) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static Kind *pointer_type(Parser *p, Kind *target) {
+  for (Kind *t = p->pointers; t; t = t->next_pointer) {
+    if (same_type(t->target, target)) {
+      return t;
+    }
+  }
+  Kind *t = source_alloc(p->src->arena, sizeof *t);
+  *t = (Kind){.name = "pointer",
+              .normalized = "any",
+              .initial = "null",
+              .target = target,
+              .next_pointer = p->pointers};
+  p->pointers = t;
+  return t;
+}
+
 static void check(Parser *p, Kind *expected, Kind *actual) {
+  if (compatible_reference(expected, actual)) {
+    return;
+  }
   if (!same_type(expected, actual) && !(expected == &real && actual == &integer)) {
     fail(p, "incompatible types");
   }
 }
 
 static Value value(Kind *t, Text code) {
-  return (Value){t, code, NULL};
+  return (Value){t, code, NULL, NULL};
 }
 
 /* A variable owns a cell. Passing the cell itself implements var parameters,
@@ -176,7 +215,7 @@ static Value variable(Parser *p, Binding *b) {
   if (!b || b->alias || b->routine || !b->type) {
     fail(p, "expected variable");
   }
-  return (Value){b->type, fmt(p, "%s.v", b->id), b->readonly ? NULL : b->id};
+  return (Value){b->type, fmt(p, "%s.v", b->id), b->readonly ? NULL : b->id, NULL};
 }
 
 static Value expression(Parser *p, int min);
@@ -184,6 +223,8 @@ static void statement(Parser *p);
 
 static Kind *type(Parser *p);
 static Value writable(Parser *p);
+static Value designator(Parser *p);
+static Value class_member(Parser *, Value, Text, int);
 #include "aggregates.h"
 #include "builtins.h"
 #include "host.h"
@@ -221,7 +262,7 @@ static Value expected_value(Parser *p, Kind *expected) {
   return value(expected, literal.text);
 }
 
-static Value call(Parser *p, Binding *b) {
+static Value call_on(Parser *p, Binding *b, Text receiver) {
   Text args = "";
   int parens = take(p, "(");
   for (Binding *a = b->params; a; a = a->next) {
@@ -254,7 +295,8 @@ static Value call(Parser *p, Binding *b) {
   if (parens) {
     need(p, ")");
   }
-  return value(b->type, fmt(p, "%s(%s)", b->id, args));
+  return value(b->type, fmt(p, "%s(%s%s%s)", b->id, receiver ? receiver : "",
+                            receiver && b->params ? "," : "", args));
 }
 
 static void missing(Parser *p, Text identifier) {
@@ -264,7 +306,12 @@ static void missing(Parser *p, Text identifier) {
   fail(p, fmt(p, "unknown identifier %s", identifier));
 }
 
+static Value call(Parser *p, Binding *b) {
+  return call_on(p, b, NULL);
+}
+
 #include "procedural.h"
+#include "classes.h"
 
 /* Addition is the only arithmetic operator on strings. Coalesce consecutive
  * literal terms even after a dynamic prefix, but leave a subscript attached
@@ -302,8 +349,16 @@ static Value string_literal(Parser *p) {
 }
 
 static Value primary(Parser *p) {
+  if (take(p, "nil")) {
+    return value(&nil_type, "null");
+  }
   if (take(p, "@")) {
-    Binding *b = find(p, name(p));
+    Binding *b = p->tok->kind == TOK_NAME ? find(p, p->tok->text) : NULL;
+    if (b && !b->routine) {
+      Value v = writable(p);
+      return value(pointer_type(p, v.type), v.box);
+    }
+    name(p);
     if (!b || !b->routine) {
       fail(p, "expected routine after @");
     }
@@ -350,8 +405,20 @@ static Value primary(Parser *p) {
   if (t->kind == TOK_STRING) {
     return string_literal(p);
   }
+  if (take(p, "inherited")) {
+    return inherited_member(p);
+  }
+  if (p->owner && take(p, "self")) {
+    return value(&p->owner->type, "$self");
+  }
   Text n = name(p);
   Binding *b = find(p, n);
+  if (b && b->alias && b->type && b->type->object) {
+    return construct(p, b->type->object);
+  }
+  if (!b && p->owner && member(p->owner, n)) {
+    return class_member(p, value(&p->owner->type, "$self"), n, 0);
+  }
   if (!b) {
     b = host_import(p, n);
   }
@@ -395,6 +462,19 @@ static Value expression(Parser *p, int min) {
     }
   }
   for (;;) {
+    if ((min <= 1 && at(p, "is")) || (min <= 3 && at(p, "as"))) {
+      int test = take(p, "is");
+      if (!test) {
+        need(p, "as");
+      }
+      PsClass *c = class_name(p);
+      if (!a.type->object && a.type != &nil_type) {
+        fail(p, "expected class instance");
+      }
+      a = value(test ? &boolean : &c->type,
+                fmt(p, test ? "$is%u(%s)" : "$as%u(%s)", c->id, a.code));
+      continue;
+    }
     const Operator *o = operators;
     while (o->token && !at(p, o->token)) {
       o++;
@@ -411,6 +491,11 @@ static Value expression(Parser *p, int min) {
       continue;
     }
     if (o->rank == 1) {
+      if ((eq(op, "===") || eq(op, "!==")) && (compatible_reference(a.type, b.type) ||
+                                               compatible_reference(b.type, a.type))) {
+        a = value(&boolean, fmt(p, "(%s %s %s)", a.code, op, b.code));
+        continue;
+      }
       if (a.type->element || eq(a.type->name, "record") ||
           (!(numeric(a.type) && numeric(b.type)) && a.type != b.type)) {
         fail(p, "incompatible comparison");
@@ -450,7 +535,13 @@ static Value expression(Parser *p, int min) {
   return a;
 }
 
+#include "flow.h"
+
 static void sequence(Parser *p, Text end) {
+  if (p->labels && !p->flow_id) {
+    flow_sequence(p, end);
+    return;
+  }
   /* Each caller has consumed its opener. Only begin and repeat accept
    * adjacent statements, even on one line. Keep the original tokens and
    * locations for diagnostics, including across include boundaries. */
@@ -481,7 +572,13 @@ static Value condition(Parser *p) {
 }
 
 static Value designator(Parser *p) {
+  if (p->owner && take(p, "self")) {
+    return indexed(p, value(&p->owner->type, "$self"));
+  }
   Text n = name(p);
+  if (p->owner && !find(p, n) && member(p->owner, n)) {
+    return indexed(p, class_member(p, value(&p->owner->type, "$self"), n, 0));
+  }
   Binding *b = find(p, n);
   if (!b) {
     missing(p, n);
@@ -581,6 +678,15 @@ static void protected_statement(Parser *p) {
 }
 
 static void action(Parser *p) {
+  if (at(p, "goto")) {
+    flow_goto(p);
+    return;
+  }
+  if (take(p, "inherited")) {
+    Value x = inherited_member(p);
+    emit(p, fmt(p, "%s;", x.code));
+    return;
+  }
   if (take(p, "try")) {
     protected_statement(p);
     return;
@@ -677,7 +783,8 @@ static void action(Parser *p) {
     emit(p, fmt(p, "%s%s=%s;", v.code, up ? "+" : "-", step.code));
   } else if (!at(p, ";")) {
     Binding *b = p->tok->kind == TOK_NAME ? find(p, p->tok->text) : NULL;
-    if (!b && p->tok->kind == TOK_NAME) {
+    if (!b && p->tok->kind == TOK_NAME &&
+        !(p->owner && (at(p, "self") || member(p->owner, p->tok->text)))) {
       Text n = name(p);
       b = host_import(p, n);
       if (!b && builtin_statement(p, n)) {
@@ -696,6 +803,17 @@ static void action(Parser *p) {
       emit(p, fmt(p, "%s;", v.code));
     } else {
       Value v = designator(p);
+      if (v.type == &nothing) {
+        emit(p, fmt(p, "%s;", v.code));
+        return;
+      }
+      if (v.setter) {
+        need(p, ":=");
+        Value x = expected_value(p, v.type);
+        check(p, v.type, x.type);
+        emit(p, fmt(p, "%s({v:%s});", v.setter, aggregate_copy(p, x)));
+        return;
+      }
       if (eq(v.type->name, "callback") && !at(p, ":=")) {
         Value result = indirect_call(p, v);
         emit(p, fmt(p, "%s;", result.code));
@@ -724,6 +842,12 @@ static void statement(Parser *p) {
 }
 
 static Kind *type(Parser *p) {
+  if (take(p, "^")) {
+    enter(p);
+    Kind *target = type(p);
+    p->depth--;
+    return pointer_type(p, target);
+  }
   if (at(p, "procedure") || at(p, "function")) {
     return procedural_type(p);
   }
@@ -779,7 +903,11 @@ static void storage(Parser *p, Binding *b, Text init) {
 }
 
 static void declarations(Parser *p) {
-  while (at(p, "var") || at(p, "type") || at(p, "const")) {
+  while (at(p, "var") || at(p, "type") || at(p, "const") || at(p, "label")) {
+    if (at(p, "label")) {
+      flow_declarations(p);
+      continue;
+    }
     Text section = name(p);
     do {
       if (eq(section, "var")) {
@@ -801,7 +929,11 @@ static void declarations(Parser *p) {
         if (eq(section, "type")) {
           need(p, "=");
           b->alias = 1;
-          b->type = type(p);
+          if (take(p, "class")) {
+            class_type(p, b);
+          } else {
+            b->type = type(p);
+          }
         } else {
           if (take(p, ":")) {
             b->type = type(p);
@@ -820,12 +952,18 @@ static void declarations(Parser *p) {
       }
       need(p, ";");
     } while (p->tok->kind == TOK_NAME && !at(p, "begin") && !at(p, "function") &&
-             !at(p, "procedure") && !at(p, "const") && !at(p, "var") && !at(p, "type"));
+             !at(p, "procedure") && !at(p, "const") && !at(p, "var") &&
+             !at(p, "type") && !at(p, "implementation") && !at(p, "initialization") &&
+             !at(p, "finalization") && !at(p, "end") && !at(p, "exports") &&
+             !at(p, "uses") && !at(p, "label") && !at(p, "constructor") &&
+             !at(p, "destructor"));
   }
 }
 
 #include "routines.h"
 #include "registrations.h"
+#include "class_methods.h"
+#include "units.h"
 
 static Node *pascalscript_parse(Frontend *frontend, Source *source, const char **files,
                                 size_t file_count, int entry) {
@@ -839,29 +977,8 @@ static Node *pascalscript_parse(Frontend *frontend, Source *source, const char *
   p->bindings = ps_bindings_load(source);
   host_types(p);
   emit(p, "import {print as $print} from 'ziran';\n");
-  if (take(p, "program")) {
-    name(p);
-    need(p, ";");
-  }
-  declarations(p);
-  while (at(p, "function") || at(p, "procedure")) {
-    routine(p);
-    declarations(p);
-  }
-  for (Binding *b = p->names; b; b = b->outer) {
-    if (b->forward) {
-      fail(p, fmt(p, "unresolved forward declaration %s", b->name));
-    }
-  }
-  int standalone = take(p, "begin");
-  if (standalone) {
-    emit(p, "function $main():void{\n");
-    sequence(p, "end");
-    emit(p, "}\n$main();\n");
-    if (!take(p, ".")) {
-      take(p, ";");
-    }
-  }
+  int standalone = compilation_unit(p);
+  class_finish(p);
   dispatchers(p, callbacks);
   host_events(p, standalone);
   builtin_helpers(p);

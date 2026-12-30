@@ -1,3 +1,5 @@
+#include "ps_input.h"
+
 /* A compilation owns one instance of each used unit. Only interface names
  * enter a consumer's scope. All instances share the entry's host descriptor. */
 typedef struct ScriptUnit {
@@ -21,38 +23,25 @@ static Source *unit_source(Parser *p, PsToken *token, Text file) {
   Text spelling = source_text(p->src->arena, token->source->text + token->start,
                               token->end - token->start);
   Text path = NULL;
-  FILE *f = NULL;
+  Source *f = NULL;
   if (file) {
     path = *file == '/' ? file : fmt(p, "%s%s", dir, file);
-    f = fopen(path, "rb");
+    f = ps_input(token->source, token->start, path, "unit");
   } else {
     Text suffixes[] = {".ps", ".pas", ".script"};
     for (unsigned i = 0; !f && i < 3; ++i) {
       path = fmt(p, "%s%s%s", dir, spelling, suffixes[i]);
-      f = fopen(path, "rb");
+      f = ps_input(token->source, token->start, path, "unit");
       if (!f && !eq(spelling, token->text)) {
         path = fmt(p, "%s%s%s", dir, token->text, suffixes[i]);
-        f = fopen(path, "rb");
+        f = ps_input(token->source, token->start, path, "unit");
       }
     }
   }
   if (!f) {
     fail(p, fmt(p, "cannot open unit %s", token->text));
   }
-  long len;
-  if (fseek(f, 0, SEEK_END) || (len = ftell(f)) < 0 || (uintmax_t)len >= SIZE_MAX ||
-      fseek(f, 0, SEEK_SET)) {
-    fclose(f);
-    fail(p, "cannot size unit");
-  }
-  char *bytes = source_alloc(p->src->arena, (size_t)len + 1);
-  size_t n = fread(bytes, 1, (size_t)len, f);
-  if (fclose(f) || n != (size_t)len) {
-    fail(p, "cannot read unit");
-  }
-  Source *s = source_alloc(p->src->arena, sizeof *s);
-  *s = (Source){.path = path, .text = bytes, .length = n, .arena = p->src->arena};
-  return s;
+  return f;
 }
 
 static void uses_clause(Parser *p, UnitGraph *graph) {

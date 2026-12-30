@@ -1,0 +1,9 @@
+type PInt = ^Integer;
+var a: array[1..2] of Integer; p, q: PInt;
+procedure Bump(var n: Integer); begin Inc(n) end;
+begin
+  if p = nil then WriteLn('empty');
+  p := @a[2]; q := p; p^ := 40; Bump(q^); Inc(p^);
+  WriteLn(a[2], '/', q^);
+  p := nil; if q <> nil then WriteLn(q^)
+end.

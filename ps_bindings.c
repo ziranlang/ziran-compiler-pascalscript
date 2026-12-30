@@ -1,3 +1,4 @@
+#include "ps_input.h"
 #include "ps_bindings.h"
 #include <errno.h>
 #include <stdio.h>
@@ -186,25 +187,12 @@ PsBinding *ps_bindings_load(Source *source) {
   } else {
     path = source_text(source->arena, path, strlen(path));
   }
-  FILE *file = fopen(path, "rb");
-  if (!file) {
+  Source *s = ps_input(source, 0, path, "bindings");
+  if (!s) {
     if (optional && errno == ENOENT) {
       return NULL;
     }
     source_error(source, 0, "cannot open bindings '%s': %s", path, strerror(errno));
   }
-  long length;
-  if (fseek(file, 0, SEEK_END) || (length = ftell(file)) < 0 ||
-      fseek(file, 0, SEEK_SET)) {
-    fclose(file);
-    source_error(source, 0, "cannot size bindings '%s'", path);
-  }
-  char *text = source_alloc(source->arena, (size_t)length + 1);
-  size_t bytes = fread(text, 1, (size_t)length, file);
-  if (fclose(file) || bytes != (size_t)length) {
-    source_error(source, 0, "cannot read bindings '%s'", path);
-  }
-  Source *s = source_alloc(source->arena, sizeof *s);
-  *s = (Source){path, text, bytes, source->arena};
   return parse(s);
 }

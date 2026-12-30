@@ -1,3 +1,4 @@
+#include "ps_input.h"
 #include "ps_lexer.h"
 #include <errno.h>
 #include <math.h>
@@ -146,32 +147,18 @@ static void include(Input *in, size_t at, char *name) {
   const char *dir = in->lexer->include_dir;
   const char *base = dir ? in->lexer->entry : s->path;
   char *path = include_path(s->arena, base, NULL, name);
-  FILE *f = fopen(path, "rb");
-  if (!f && errno == ENOENT && dir && !absolute_path(name)) {
+  Source *part = ps_input(s, at, path, "include");
+  if (!part && errno == ENOENT && dir && !absolute_path(name)) {
     char *shared = include_path(s->arena, base, dir, name);
-    f = fopen(shared, "rb");
-    if (!f) {
+    part = ps_input(s, at, shared, "include");
+    if (!part) {
       source_error(s, at, "cannot open include '%s' or '%s'", path, shared);
     }
     path = shared;
   }
-  if (!f) {
+  if (!part) {
     source_error(s, at, "cannot open include '%s'", path);
   }
-  long length;
-  if (fseek(f, 0, SEEK_END) || (length = ftell(f)) < 0 ||
-      (uintmax_t)length >= SIZE_MAX || fseek(f, 0, SEEK_SET)) {
-    fclose(f);
-    source_error(s, at, "cannot size include '%s'", path);
-  }
-  char *bytes = source_alloc(s->arena, (size_t)length + 1);
-  size_t n = fread(bytes, 1, (size_t)length, f);
-  if (fclose(f) || n != (size_t)length) {
-    source_error(s, at, "cannot read include '%s'", path);
-  }
-  bytes[n] = 0;
-  Source *part = source_alloc(s->arena, sizeof *part);
-  *part = (Source){path, bytes, n, s->arena};
   Input nested = {in->lexer, part, 0, in->depth + 1, NULL};
   scan(&nested);
 }

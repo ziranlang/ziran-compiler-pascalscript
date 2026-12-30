@@ -13,3 +13,21 @@ make check SDK=/absolute/path/to/ziran JOBS=1
 and supported core interface. The build produces `libziran-pascalscript.a`. The
 check compiles the programs in `tests/`, validates their ZX images and checks
 their output. Rebuild the archive when the compiler headers change.
+
+## Language checks
+
+From the compiler root, run `python3 frontends/pascalscript/tests/check.py`
+for source, image and diagnostic checks. `tests/units.py` covers unit scopes,
+initialization and finalization order, and exported symbols. `tests/flow.py`
+checks named and numeric labels, jumps and cleanup. `tests/check_portable.py`
+compares native and portable compiler output byte for byte.
+
+`uses` imports interface declarations from neighboring `.ps`, `.pas` or
+`.script` units. Use `in 'relative/path.ps'` for an explicit path. External
+routines resolve through the entry script's `.bindings` descriptor. See
+`tests/unit-external.ps` and its descriptor for a C provider example.
+
+`tests/classes.ps` shows inheritance, visibility, virtual dispatch and
+checked casts. `tests/accessors.ps` uses getter and setter methods.
+`tests/pointers.ps` shows typed pointers to variable and array cells.
+Label targets belong to the outer statement list of a routine or program.

@@ -15,6 +15,10 @@ EXPORTS = ("pascalscript_language", "ps_bindings_load", "ps_lex")
 REQUIRES = ("typescript",)
 PORTABLE_REQUIRES = REQUIRES + ("c99",)
 FIXTURES = (
+    ("pascal-flow", "tests/flow.ps", lambda p, o: "cleanup\n4\n"),
+    ("pascal-classes", "tests/classes.ps", lambda p, o: "42\n41\nchild\nbase\nnil\n"),
+    ("pascal-pointers", "tests/pointers.ps", lambda p, o: "empty\n42/42\n42\n"),
+    ("pascal-units", "tests/unit-main.ps", lambda p, o: "init\n42\nfinish\n"),
     ("pascalscript-frontend", "tests/loops.ps", lambda p, o: "sum=14, fact=120\n-2/-1\n"),
 )
 

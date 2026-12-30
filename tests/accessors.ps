@@ -1,0 +1,23 @@
+type
+  Scale = class
+  private
+    stored: Integer;
+    function GetValue: Integer;
+    procedure SetValue(x: Integer);
+  public
+    property Value: Integer read GetValue write SetValue;
+  end;
+  Other = class end;
+function Scale.GetValue: Integer;
+begin Result := Self.stored end;
+procedure Scale.SetValue(x: Integer);
+begin Self.stored := x * 2 end;
+var s: Scale; o: Other;
+begin
+  s := Scale.Create;
+  s.Value := 21;
+  WriteLn(s.Value);
+  if not (s is Other) then WriteLn('different');
+  try o := s as Other except WriteLn('invalid') end;
+  s.Free; o.Free
+end.

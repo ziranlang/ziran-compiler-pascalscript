@@ -20,6 +20,11 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
     root = Path(scratch)
     for file, expected in [('loops.ps', 'sum=14, fact=120\n-2/-1\n'),
                            ('open-array.ps', '0/1/true\ntrue\n'),
+                           ('flow.ps', 'cleanup\n4\n'),
+                           ('pointers.ps', 'empty\n42/42\n42\n'),
+                           ('accessors.ps', '42\ndifferent\ninvalid\n'),
+                           ('classes.ps', '42\n41\nchild\nbase\nnil\n'),
+                           ('unit-main.ps', 'init\n42\nfinish\n'),
                            ('division.ps', '3/-3/3.5/3.5\nzero\n'),
                            ('fields.ps', '-1/1\n8/1/queen\n'),
                            ('procedural.ps', '12\n'),
@@ -44,6 +49,19 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
 
     invalid = root / 'invalid.ps'
     cases = [
+        ('var x: Integer; begin x := nil end.', 'incompatible types'),
+        ('var x: Integer; begin x^ := 1 end.', 'expected pointer'),
+        ('var p: ^Integer; b: Boolean; begin p := @b end.', 'incompatible types'),
+        ('type C = class private x: Integer; end; var obj: C; begin obj.x := 1 end.',
+         'inaccessible class member'),
+        ('type C = class protected x: Integer; end; var obj: C; begin obj.x := 1 end.',
+         'inaccessible class member'),
+        ('type C = class procedure P; override; end; begin end.', 'invalid method override'),
+        ('type C = class procedure P; end; begin end.', 'unimplemented method'),
+        ('type C = class property P: Integer read missing; end; begin end.',
+         'invalid property accessor'),
+        ('type C = class x: Integer; property P: Integer read x; end; '
+         'var obj: C; begin obj.P := 1 end.', 'property is not writable'),
         ('var x: array[1..2] of Boolean; procedure P(a: array of Integer); '
          'begin end; begin P(x) end.', 'incompatible types'),
         ('var x: array[1..2] of Integer; procedure P(var a: array of Integer); '

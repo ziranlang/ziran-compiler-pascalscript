@@ -22,8 +22,19 @@ static Aggregate *new_aggregate(Parser *p) {
 }
 
 static Value indexed(Parser *p, Value v) {
-  while (at(p, "[") || at(p, ".")) {
+  while (at(p, "[") || at(p, ".") || at(p, "^")) {
+    if (take(p, "^")) {
+      if (!v.type->target) {
+        fail(p, "expected pointer");
+      }
+      v = (Value){v.type->target, fmt(p, "(%s).v", v.code), v.code, NULL};
+      continue;
+    }
     if (take(p, ".")) {
+      if (v.type->object) {
+        v = class_member(p, v, name(p), 0);
+        continue;
+      }
       if (!eq(v.type->name, "record")) {
         fail(p, "expected record");
       }
@@ -36,7 +47,7 @@ static Value indexed(Parser *p, Value v) {
         fail(p, fmt(p, "unknown record field %s", n));
       }
       Text box = fmt(p, "%s.%s", v.code, f->id);
-      v = (Value){f->type, fmt(p, "%s.v", box), v.box ? box : NULL};
+      v = (Value){f->type, fmt(p, "%s.v", box), v.box ? box : NULL, NULL};
       continue;
     }
     need(p, "[");
@@ -55,7 +66,7 @@ static Value indexed(Parser *p, Value v) {
           t->count < 0
               ? fmt(p, "$at%u(%s,%s)", ((Aggregate *)t)->id, v.code, idx.code)
               : fmt(p, "%s[$index(%s,%d,%d)]", v.code, idx.code, t->low, t->count);
-      v = (Value){t->element, fmt(p, "%s.v", box), v.box ? box : NULL};
+      v = (Value){t->element, fmt(p, "%s.v", box), v.box ? box : NULL, NULL};
     } while (take(p, ","));
     need(p, "]");
   }
