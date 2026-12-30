@@ -20,7 +20,9 @@ From the compiler root, run `python3 frontends/pascalscript/tests/check.py`
 for source, image and diagnostic checks. `tests/units.py` covers unit scopes,
 initialization and finalization order, and exported symbols. `tests/flow.py`
 checks named and numeric labels, jumps and cleanup. `tests/check_portable.py`
-compares native and portable compiler output byte for byte.
+compares native and portable compiler output byte for byte. The portable
+`pascalscript` selection uses precompiled SDK libraries. Select
+`pascalscript,c99` when a host binding imports C source directly.
 
 `uses` imports interface declarations from neighboring `.ps`, `.pas` or
 `.script` units. Use `in 'relative/path.ps'` for an explicit path. External

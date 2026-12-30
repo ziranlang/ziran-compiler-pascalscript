@@ -13,7 +13,7 @@ UNITS = ("ps_lexer.c", "ps_bindings.c", "parser.c")
 GUEST_SOURCES = ()
 EXPORTS = ("pascalscript_language", "ps_bindings_load", "ps_lex")
 REQUIRES = ("typescript",)
-PORTABLE_REQUIRES = REQUIRES + ("c99",)
+PORTABLE_REQUIRES = REQUIRES
 FIXTURES = (
     ("pascal-flow", "tests/flow.ps", lambda p, o: "cleanup\n4\n"),
     ("pascal-classes", "tests/classes.ps", lambda p, o: "42\n41\nchild\nbase\nnil\n"),

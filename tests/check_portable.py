@@ -33,7 +33,18 @@ with tempfile.TemporaryDirectory(prefix='ps-portable-') as directory:
         native = work / (Path(name).name + '-native.zx')
         guest = work / (Path(name).name + '-portable.zx')
         run(host, *args, native)
-        run(host, 'run', portable, '--', *args, guest)
+        selected = portable
+        if name == 'unit-external.ps':
+            # The adjacent bindings file imports counter.c. The single-language
+            # compiler must refuse that dependency before creating the image.
+            result = subprocess.run([host, 'run', portable, '--', *args, guest], cwd=sdk,
+                                    env=dict(os.environ, ZIRAN_ROOT=str(sdk)), capture_output=True)
+            assert result.returncode > 0 and not guest.exists(), result.stderr
+            assert b'counter.c: this compiler has no C support' in result.stderr, result.stderr
+            selected = work / 'mixed.zx'
+            run(sys.executable, compiler / 'tools/bootstrap.py', '--languages', 'pascalscript,c99',
+                '-o', selected)
+        run(host, 'run', selected, '--', *args, guest)
         assert native.read_bytes() == guest.read_bytes(), name
         output = run(host, 'run', guest)
         assert output == expected, (name, output)
