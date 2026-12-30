@@ -14,6 +14,8 @@ GUEST_SOURCES = ()
 EXPORTS = ("pascalscript_language", "ps_bindings_load", "ps_lex")
 REQUIRES = ("typescript",)
 PORTABLE_REQUIRES = REQUIRES
+USES_TREE = True
+USES_JVM = False
 FIXTURES = (
     ("pascal-flow", "tests/flow.ps", lambda p, o: "cleanup\n4\n"),
     ("pascal-classes", "tests/classes.ps", lambda p, o: "42\n41\nchild\nbase\nnil\n"),
