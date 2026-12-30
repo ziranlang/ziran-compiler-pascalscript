@@ -1,0 +1,14 @@
+unit UnitMath;
+interface
+uses System;
+function Advance(x: Integer): Integer;
+implementation
+var step: Integer;
+function Advance;
+begin Result := x + step end;
+initialization
+  step := 2;
+  WriteLn('init')
+finalization
+  WriteLn('finish')
+end.

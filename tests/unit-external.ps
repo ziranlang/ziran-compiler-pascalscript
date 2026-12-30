@@ -1,0 +1,6 @@
+program Provider;
+uses States;
+function Advance(x: Integer): Integer; external 'States.Next';
+function Answer: Integer; export;
+begin Result := Advance(40) end;
+begin WriteLn(Answer) end.

@@ -6,12 +6,12 @@ static void routine(Parser *p) {
   PsToken *token = p->tok;
   Text n = name(p);
   Binding *r = find(p, n);
-  int completing = r && r->forward;
+  int completing = !p->interface_section && r && r->forward;
   if (!completing) {
     r = declare(p, n);
+    r->spelling = source_text(p->src->arena, token->source->text + token->start,
+                              token->end - token->start);
   }
-  r->spelling = source_text(p->src->arena, token->source->text + token->start,
-                            token->end - token->start);
   Binding *previous = r->params;
   Kind *result = r->type;
   p->scope = p->names;
@@ -42,8 +42,19 @@ static void routine(Parser *p) {
       fail(p, "forward signature mismatch");
     }
     r->forward = 0;
-  } else if (take(p, "forward")) {
+  }
+  if (take(p, "export")) {
+    r->exported = 1;
     need(p, ";");
+  }
+  Binding *external = NULL;
+  if (take(p, "external")) {
+    external = external_binding(p, r);
+    need(p, ";");
+  } else if (p->interface_section || (!completing && take(p, "forward"))) {
+    if (!p->interface_section) {
+      need(p, ";");
+    }
     r->forward = 1;
     p->names = p->scope;
     p->scope = p->routine = NULL;
@@ -55,6 +66,19 @@ static void routine(Parser *p) {
          fmt(p, "%s%s:{v:%s}", a == r->params ? "" : ",", a->id, a->type->normalized));
   }
   emit(p, fmt(p, "):%s{\n", r->type->normalized));
+  if (external) {
+    emit(p, fmt(p, "%s%s(", function ? "return " : "", external->id));
+    for (Binding *a = r->params; a; a = a->next) {
+      emit(p, fmt(p, "%s%s%s", a == r->params ? "" : ",", a->id,
+                  a->reference ? "" : ".v"));
+    }
+    emit(p, ");}\n");
+    p->names = p->scope;
+    p->scope = p->routine = NULL;
+    return;
+  }
+  struct FlowLabel *outer_labels = p->labels;
+  p->labels = NULL;
   if (function) {
     p->result = declare(p, "result");
     p->result->type = r->type;
@@ -73,5 +97,6 @@ static void routine(Parser *p) {
   }
   emit(p, "}\n");
   p->names = p->scope;
+  p->labels = outer_labels;
   p->scope = p->routine = p->result = NULL;
 }

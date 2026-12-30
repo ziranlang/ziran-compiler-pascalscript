@@ -1,0 +1,1 @@
+import States.Next(Integer):Integer = ./counter.c#next_tick

@@ -55,6 +55,38 @@ static Binding *host_import(Parser *p, Text n) {
   return NULL;
 }
 
+/* External names select a descriptor entry, never an arbitrary native library.
+ * Keep the Pascal wrapper so earlier forward calls use the same cell ABI. */
+static Binding *external_binding(Parser *p, Binding *r) {
+  Text target = r->name;
+  if (p->tok->kind == TOK_STRING) {
+    size_t n = p->tok->text_length;
+    char *key = source_text(p->src->arena, p->tok++->text, n);
+    if (strlen(key) != n) {
+      fail(p, "invalid external name");
+    }
+    for (size_t i = 0; i < n; ++i) {
+      if (key[i] >= 'A' && key[i] <= 'Z') {
+        key[i] += 'a' - 'A';
+      }
+    }
+    target = key;
+  }
+  Binding *b = host_import(p, target);
+  if (!b) {
+    fail(p, fmt(p, "host binding required for %s", target));
+  }
+  Binding *a = r->params, *h = b->params;
+  while (a && h && same_type(a->type, h->type) && a->reference == h->reference) {
+    a = a->next;
+    h = h->next;
+  }
+  if (a || h || !same_type(r->type, b->type)) {
+    fail(p, fmt(p, "external signature mismatch for %s", target));
+  }
+  return b;
+}
+
 #define PS_HOST_TYPES 1
 static Kind host_constants = {
     .name = "array of const", .normalized = "{tag:string,v:any}[]", .initial = "[]"};
@@ -267,7 +299,7 @@ static void host_events(Parser *p, int standalone) {
     while (d && (d->module || d->definition || !eq(b->name, d->name))) {
       d = d->next;
     }
-    if (!d && (standalone || strncmp(b->name, "on", 2))) {
+    if (!d && !b->exported && (standalone || strncmp(b->name, "on", 2))) {
       continue;
     }
     if (d) {
