@@ -1,0 +1,21 @@
+program Jumps;
+label Again, Done, 10;
+var i: Integer;
+function Count(n: Integer): Integer;
+label Again;
+begin
+  Again: Inc(Result);
+  if Result < n then goto again
+end;
+begin
+  goto 010;
+  WriteLn('skipped');
+  10: i := Count(2);
+  Again: Inc(i);
+  if i < 4 then goto Again;
+  while true do begin
+    try goto Done finally WriteLn('cleanup') end
+  end;
+  WriteLn('skipped');
+  Done: WriteLn(i)
+end.
