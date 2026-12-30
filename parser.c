@@ -832,7 +832,7 @@ static Node *pascalscript_parse(Frontend *frontend, Source *source, const char *
   (void)frontend, (void)files, (void)file_count, (void)entry;
   size_t count;
   Source *output = source_alloc(source->arena, sizeof *output);
-  *output = (Source){source->path, NULL, 0, source->arena};
+  *output = (Source){.path = source->path, .arena = source->arena};
   Parser state = {.src = source, .output = output, .tok = ps_lex(source, &count)};
   Parser *p = &state;
   Registration *callbacks = registrations(p, count);
