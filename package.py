@@ -6,6 +6,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT.parents[1]
 NAME = "pascalscript"
+DISPLAY_NAME = "Pascal Script"
+SOURCE_ENDINGS = (".ps", ".script")
+CASE_INSENSITIVE_ENDINGS = True
 CORE_CONTRACT = 2
 MAKE_PREFIX = "PASCALSCRIPT_FRONTEND"
 ARCHIVE = "libziran-pascalscript.a"
