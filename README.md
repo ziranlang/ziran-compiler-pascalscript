@@ -41,6 +41,9 @@ representations. They do not enforce native storage widths or fixed-point
 currency rounding. Wide integer text conversions reject magnitudes above
 9,007,199,254,740,991 to avoid silently rounding the input. `Variant` supports
 empty, null and scalar values. `TVariantArray` uses ordinary dynamic array
-storage. Interface declarations support references and nil checks. COM
-invocation requires host support and remains unsupported. Exception accessors
-and rethrow operate inside `except` handlers.
+storage. `VarArrayGet` and `VarArraySet` use zero-based indices and reject scalar
+variants. `PChar` and `PAnsiChar` retain text through the first null character.
+`SizeOf` reads the declared width of fixed-width scalar variables. Explicit
+raises carry the procedure index and source byte location through rethrows.
+`IDispatchInvoke` rejects a nil receiver before invoking a host object. Native
+COM service integration requires a provider and is outside the frontend.

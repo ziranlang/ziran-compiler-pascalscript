@@ -18,10 +18,12 @@ def run(*args, error=None):
 
 with tempfile.TemporaryDirectory(prefix='ps-builtins-') as scratch:
     root = Path(scratch)
-    for group in ('conversions', 'strings', 'math', 'characters'):
+    for group in ('conversions', 'strings', 'math', 'characters', 'registrations'):
         source = fixtures / f'builtin-{group}.ps'
         image = root / f'{group}.zx'
         expected = f'{group} ok\n'
+        if group == 'registrations':
+            expected = 'abc\n17/after\nbounds\nnested\n' + expected
         actual = run('run', source)
         assert actual == expected, (source, actual)
         run('build', source, '-o', image)

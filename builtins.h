@@ -16,11 +16,32 @@ enum {
   PS_REPEAT = 1024,
   PS_FLOAT = 2048,
   PS_EXCEPTION_TEXT = 4096,
-  PS_VARIANT = 8192
+  PS_VARIANT = 8192,
+  PS_PCHAR = 16384,
+  PS_VAR_ARRAY = 32768,
+  PS_DISPATCH = 65536
 };
 
 static void builtin_helpers(Parser *p) {
   unsigned used = p->builtin_flags;
+  if (used & PS_PCHAR) {
+    emit(p, "function $cstring(s:string):string{const "
+            "i=s.indexOf(String.fromCharCode(0));return i<0?s:s.slice(0,i);}");
+  }
+  if (used & PS_VAR_ARRAY) {
+    emit(p, "function $varCell(v:any,i:number):any{if(!Array.isArray(v))throw 'variant "
+            "is not an array';"
+            "if(i<0||i>=v.length)throw 'variant array index out of range';return v[i];}"
+            "function $varSet(x:any,i:number,v:any):void{const "
+            "cell=$varCell(v,i);cell.v=x;}");
+  }
+  if (used & PS_DISPATCH) {
+    emit(p,
+         "function $invoke(d:any,set:boolean,name:string,args:{v:any}[]):any{"
+         "if(d==null)throw 'Variant is null, cannot invoke';"
+         "const values:any[]=[];for(let i=0;i<args.length;i++)values.push(args[i].v);"
+         "return d.Invoke(set,name,values);}");
+  }
   if (used & PS_EXCEPTION_TEXT) {
     emit(p, "function $errorText(code:number,param:string):string{"
             "const names=['No Error','Cannot Import '+param,'Invalid Type','Internal "
@@ -38,7 +59,8 @@ static void builtin_helpers(Parser *p) {
   if (used & PS_VARIANT) {
     emit(p, "function $varType(v:any):number{if(v===undefined)return "
             "0;if(v===null)return 1;"
-            "if(typeof v==='boolean')return 11;if(typeof v==='string')return 256;"
+            "if(Array.isArray(v))return 8204;if(typeof v==='boolean')return "
+            "11;if(typeof v==='string')return 256;"
             "if(typeof v==='number')return Number.isInteger(v)?3:5;throw 'unsupported "
             "variant type';}");
   }
@@ -195,6 +217,12 @@ static Value standard_constant(Parser *p, Text n) {
     }
     return value(&variant, eq(n, "null") ? "null" : "undefined");
   }
+  if (p->handlers && (eq(n, "exceptionproc") || eq(n, "exceptionpos"))) {
+    if (take(p, "(")) {
+      need(p, ")");
+    }
+    return value(&integer, eq(n, "exceptionproc") ? "$error.proc" : "$error.pos");
+  }
   if (p->handlers && (eq(n, "exceptiontype") || eq(n, "exceptionparam"))) {
     if (take(p, "(")) {
       need(p, ")");
@@ -216,8 +244,11 @@ static Value standard_constant(Parser *p, Text n) {
 }
 
 static const PsBuiltin ps_builtins[] = {
+    {"vararrayget", "wi", &variant, "$varCell(%s,%s).v", PS_VAR_ARRAY},
+    {"vararrayset", "Viw", &nothing, "$varSet(%s,%s,%s)", PS_VAR_ARRAY},
+    {"idispatchinvoke", "dbst", &variant, "$invoke(%s,%s,%s,%s)", PS_DISPATCH},
     {"exceptiontostring", "is", &string, "$errorText(%s,%s)", PS_EXCEPTION_TEXT},
-    {"raiseexception", "is", &nothing, "throw {code:%s,param:%s}", 0},
+    {"raiseexception", "is", &nothing, "throw {code:%s,param:%s,proc:%u,pos:%zu}", 0},
     {"varisempty", "V", &boolean, "(%s===undefined)", 0},
     {"varisclear", "V", &boolean, "(%s===undefined)", 0},
     {"varisnull", "V", &boolean, "(%s===null)", 0},
@@ -281,7 +312,8 @@ static const PsBuiltin ps_builtins[] = {
 };
 
 static Value builtin_call(Parser *p, const PsBuiltin *fn) {
-  Text args[3] = {0};
+  Text args[4] = {0};
+  size_t position = p->tok->start;
   Kind *result = fn->result, *first = NULL;
   need(p, "(");
   for (size_t i = 0; fn->signature[i]; i++) {
@@ -291,7 +323,9 @@ static Value builtin_call(Parser *p, const PsBuiltin *fn) {
     if (at(p, ")")) {
       fail(p, fmt(p, "missing argument to %s", fn->name));
     }
-    Value x = expression(p, 1);
+    Value x = fn->signature[i] == 't'
+                  ? expected_value(p, array_kind(p, &variant, 0, -1))
+                  : expression(p, 1);
     if (!i) {
       first = x.type;
     }
@@ -318,12 +352,26 @@ static Value builtin_call(Parser *p, const PsBuiltin *fn) {
         fail(p, fmt(p, "expected numeric argument to %s", fn->name));
       }
       break;
+    case 'b':
+      check(p, &boolean, x.type);
+      break;
+    case 'd':
+      check(p, &dispatch_interface, x.type);
+      break;
+    case 't':
+      check(p, array_kind(p, &variant, 0, -1), x.type);
+      break;
+    case 'w':
+      if (x.type != &variant || !x.box) {
+        fail(p, "expected writable variant");
+      }
+      break;
     case 'V':
       check(p, &variant, x.type);
       break;
     case 'p':
-      if (!interface_type(x.type) && !x.type->target && !x.type->object &&
-          !eq(x.type->name, "callback") && x.type != &nil_type) {
+      if (x.type != &char_pointer && !interface_type(x.type) && !x.type->target &&
+          !x.type->object && !eq(x.type->name, "callback") && x.type != &nil_type) {
         fail(p, "expected reference");
       }
       break;
@@ -364,8 +412,13 @@ static Value builtin_call(Parser *p, const PsBuiltin *fn) {
     }
     return value(&integer, fmt(p, "((%s).length+%d-1)", args[0], low));
   }
+  if (eq(fn->name, "raiseexception")) {
+    /* Preserve the originating procedure and source byte offset on rethrow. */
+    return value(&nothing, fmt(p, fn->pattern, args[0], args[1],
+                               p->routine ? p->routine->proc_index : 0, position));
+  }
   p->builtin_flags |= fn->helper;
-  return value(result, fmt(p, fn->pattern, args[0], args[1], args[2]));
+  return value(result, fmt(p, fn->pattern, args[0], args[1], args[2], args[3]));
 }
 
 static const PsBuiltin *builtin_find(Text n) {
@@ -377,7 +430,43 @@ static const PsBuiltin *builtin_find(Text n) {
   return NULL;
 }
 
+/* Scalar kinds share arithmetic lowering. Preserve the declared storage
+ * width independently for SizeOf, including aliases of narrower types. */
+static unsigned declared_bytes(Parser *p, Text n) {
+  Binding *alias = find(p, n);
+  if (alias && alias->alias) {
+    return alias->storage_bytes;
+  }
+
+  static const struct {
+    Text name;
+    unsigned bytes;
+  } widths[] = {{"byte", 1},     {"shortint", 1}, {"char", 1},     {"ansichar", 1},
+                {"bytebool", 1}, {"boolean", 1},  {"word", 2},     {"smallint", 2},
+                {"widechar", 2}, {"wordbool", 2}, {"tvartype", 2}, {"integer", 4},
+                {"longint", 4},  {"cardinal", 4}, {"longword", 4}, {"single", 4},
+                {"longbool", 4}, {"double", 8},   {"currency", 8}, {"int64", 8},
+                {"uint64", 8},   {"real", 8}};
+
+  for (size_t i = 0; i < sizeof widths / sizeof *widths; i++) {
+    if (eq(n, widths[i].name)) {
+      return widths[i].bytes;
+    }
+  }
+  return 0;
+}
+
 static Value builtin(Parser *p, Text n) {
+  if (eq(n, "sizeof")) {
+    need(p, "(");
+    Binding *b = find(p, p->tok->text);
+    if (!b || b->alias || !b->storage_bytes) {
+      fail(p, "SizeOf requires a variable of known scalar width");
+    }
+    p->tok++;
+    need(p, ")");
+    return value(&integer, fmt(p, "%u", b->storage_bytes));
+  }
   const PsBuiltin *fn = builtin_find(n);
   if (!fn) {
     fail(p, fmt(p, "unknown function %s", n));

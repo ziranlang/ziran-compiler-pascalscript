@@ -1,6 +1,7 @@
 /* Both global routines and methods evaluate Result after pending cleanup. */
 static void routine_body(Parser *p) {
   Binding *r = p->routine;
+  r->proc_index = ++p->procedures;
   int function = r->type != &nothing;
   struct FlowLabel *outer_labels = p->labels;
   p->labels = NULL;

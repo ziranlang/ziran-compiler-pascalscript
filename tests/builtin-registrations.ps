@@ -1,0 +1,23 @@
+type Count = Word;
+var a: TVariantArray; v: Variant; p: PAnsiChar;
+    b: Byte; w: Count; n: LongInt; d: Double;
+    proc, posn: Cardinal;
+procedure RaiseHere;
+begin RaiseException(erCustomError, 'nested') end;
+begin
+  if SizeOf(b) + SizeOf(w) + SizeOf(n) + SizeOf(d) <> 15 then WriteLn('width');
+  p := 'abc' + #0 + 'hidden';
+  WriteLn(p);
+  a := [17, 'before']; v := a;
+  VarArraySet('after', 1, v);
+  WriteLn(VarArrayGet(v, 0), '/', VarArrayGet(v, 1));
+  try WriteLn(VarArrayGet(v, 2)) except WriteLn('bounds') end;
+  try
+    try RaiseHere except
+      proc := ExceptionProc; posn := ExceptionPos; RaiseLastException
+    end
+  except
+    if (proc = ExceptionProc) and (posn = ExceptionPos) then WriteLn(ExceptionParam)
+  end;
+  WriteLn('registrations ok')
+end.

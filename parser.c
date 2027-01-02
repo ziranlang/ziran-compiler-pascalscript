@@ -24,6 +24,7 @@ static Kind nil_type = {.name = "nil", .normalized = "any", .initial = "null"},
             real = {.name = "Real", .normalized = "number", .initial = "0"},
             boolean = {.name = "Boolean", .normalized = "boolean", .initial = "false"},
             string = {.name = "String", .normalized = "string", .initial = "\"\""},
+            char_pointer = {.name = "PChar", .normalized = "any", .initial = "null"},
             variant = {.name = "Variant", .normalized = "any", .initial = "undefined"},
             unknown_interface = {.name = "IUnknown",
                                  .normalized = "any",
@@ -43,6 +44,7 @@ struct Binding {
   Text name, id, declaration, spelling, constant;
   Kind *type;
   Binding *outer, *params, *next;
+  unsigned storage_bytes, proc_index;
   int routine, readonly, reference, alias, host, forward, exported;
 };
 
@@ -54,7 +56,7 @@ typedef struct {
 typedef struct {
   Source *src, *output;
   Binding *names, *scope, *routine, *result;
-  unsigned serial, loops, depth, handlers;
+  unsigned serial, loops, depth, handlers, procedures;
   size_t used, capacity;
   int division, interface_section;
   Kind *pointers;
@@ -185,8 +187,8 @@ static int interface_type(Kind *t) {
 
 static int compatible_reference(Kind *expected, Kind *actual) {
   if (actual == &nil_type) {
-    return interface_type(expected) || expected->target || expected->object ||
-           eq(expected->name, "callback");
+    return expected == &char_pointer || interface_type(expected) || expected->target ||
+           expected->object || eq(expected->name, "callback");
   }
   for (Kind *t = actual->base; t; t = t->base) {
     if (t == expected) {
@@ -213,8 +215,9 @@ static Kind *pointer_type(Parser *p, Kind *target) {
 }
 
 static void check(Parser *p, Kind *expected, Kind *actual) {
-  if (expected == &variant && (actual == &string || actual == &integer ||
-                               actual == &real || actual == &boolean)) {
+  if (expected == &variant &&
+      (actual == &string || actual == &integer || actual == &real ||
+       actual == &boolean || (actual->element == &variant && actual->count < 0))) {
     return;
   }
   if (compatible_reference(expected, actual)) {
@@ -246,12 +249,21 @@ static Value writable(Parser *p);
 static Value designator(Parser *p);
 static Value class_member(Parser *, Value, Text, int);
 #include "aggregates.h"
+static Value expected_value(Parser *, Kind *);
 #include "builtins.h"
 #include "host.h"
 
 /* Brackets are array constructors only in a typed array context. Preserve
  * ordinary set literals and copy each record or fixed-array value once. */
 static Value expected_value(Parser *p, Kind *expected) {
+  if (expected == &char_pointer) {
+    Value x = expression(p, 1);
+    if (x.type == &string) {
+      p->builtin_flags |= PS_PCHAR;
+      return value(expected, fmt(p, "$cstring(%s)", x.code));
+    }
+    return x;
+  }
   if (!expected || !expected->element || !take(p, "[")) {
     return expression(p, 1);
   }
@@ -913,6 +925,9 @@ static Kind *named_type(Parser *p, Text n) {
       eq(n, "currency")) {
     return &real;
   }
+  if (eq(n, "pchar") || eq(n, "pansichar")) {
+    return &char_pointer;
+  }
   if (eq(n, "iunknown")) {
     return &unknown_interface;
   }
@@ -950,9 +965,11 @@ static Binding *group(Parser *p) {
     tail = &b->next;
   } while (take(p, ","));
   need(p, ":");
+  unsigned bytes = declared_bytes(p, p->tok->text);
   Kind *t = type(p);
   for (Binding *b = first; b; b = b->next) {
     b->type = t;
+    b->storage_bytes = bytes;
   }
   return first;
 }
@@ -992,10 +1009,12 @@ static void declarations(Parser *p) {
           if (take(p, "class")) {
             class_type(p, b);
           } else {
+            b->storage_bytes = declared_bytes(p, p->tok->text);
             b->type = type(p);
           }
         } else {
           if (take(p, ":")) {
+            b->storage_bytes = declared_bytes(p, p->tok->text);
             b->type = type(p);
           }
           need(p, "=");
