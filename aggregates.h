@@ -133,6 +133,21 @@ static int bound(Parser *p, int precedence) {
   return (int)lhs;
 }
 
+static Kind *array_kind(Parser *p, Kind *e, int lo, int count) {
+  for (Aggregate *a = p->aggregates; a; a = a->next) {
+    if (a->kind.element == e && a->kind.low == lo && a->kind.count == count) {
+      return &a->kind;
+    }
+  }
+  Aggregate *a = new_aggregate(p);
+  a->kind.name = "array";
+  a->kind.normalized = fmt(p, "{v:%s}[]", e->normalized);
+  a->kind.element = e;
+  a->kind.low = lo;
+  a->kind.count = count;
+  return &a->kind;
+}
+
 static Kind *array_type(Parser *p, int fixed) {
   enter(p);
   int lo = 0, count = -1;
@@ -156,18 +171,7 @@ static Kind *array_type(Parser *p, int fixed) {
     e = type(p);
   }
   p->depth--;
-  for (Aggregate *a = p->aggregates; a; a = a->next) {
-    if (a->kind.element == e && a->kind.low == lo && a->kind.count == count) {
-      return &a->kind;
-    }
-  }
-  Aggregate *a = new_aggregate(p);
-  a->kind.name = "array";
-  a->kind.normalized = fmt(p, "{v:%s}[]", e->normalized);
-  a->kind.element = e;
-  a->kind.low = lo;
-  a->kind.count = count;
-  return &a->kind;
+  return array_kind(p, e, lo, count);
 }
 
 static Kind *aggregate_type(Parser *p) {
@@ -294,7 +298,8 @@ static Value aggregate_binary(Parser *p, Value a, Text op, Value b) {
 }
 
 static int aggregate_action(Parser *p) {
-  if (!at(p, "setlength") && !at(p, "include") && !at(p, "exclude")) {
+  if (!at(p, "setlength") && !at(p, "setarraylength") && !at(p, "include") &&
+      !at(p, "exclude")) {
     return 0;
   }
   Text n = name(p);
@@ -304,7 +309,7 @@ static int aggregate_action(Parser *p) {
   Value x = expression(p, 1);
   check(p, &integer, x.type);
   need(p, ")");
-  if (eq(n, "setlength")) {
+  if (eq(n, "setlength") || eq(n, "setarraylength")) {
     if (v.type->count >= 0) {
       fail(p, "SetLength requires a dynamic array");
     }

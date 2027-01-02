@@ -24,6 +24,17 @@ static Kind nil_type = {.name = "nil", .normalized = "any", .initial = "null"},
             real = {.name = "Real", .normalized = "number", .initial = "0"},
             boolean = {.name = "Boolean", .normalized = "boolean", .initial = "false"},
             string = {.name = "String", .normalized = "string", .initial = "\"\""},
+            variant = {.name = "Variant", .normalized = "any", .initial = "undefined"},
+            unknown_interface = {.name = "IUnknown",
+                                 .normalized = "any",
+                                 .initial = "null"},
+            base_interface = {.name = "IInterface",
+                              .normalized = "any",
+                              .initial = "null"},
+            dispatch_interface = {.name = "IDispatch",
+                                  .normalized = "any",
+                                  .initial = "null",
+                                  .base = &unknown_interface},
             nothing = {.name = "procedure", .normalized = "void"};
 
 typedef struct Binding Binding;
@@ -43,7 +54,7 @@ typedef struct {
 typedef struct {
   Source *src, *output;
   Binding *names, *scope, *routine, *result;
-  unsigned serial, loops, depth;
+  unsigned serial, loops, depth, handlers;
   size_t used, capacity;
   int division, interface_section;
   Kind *pointers;
@@ -168,9 +179,14 @@ static int same_type(Kind *a, Kind *b) {
   return 1;
 }
 
+static int interface_type(Kind *t) {
+  return t == &unknown_interface || t == &base_interface || t == &dispatch_interface;
+}
+
 static int compatible_reference(Kind *expected, Kind *actual) {
   if (actual == &nil_type) {
-    return expected->target || expected->object || eq(expected->name, "callback");
+    return interface_type(expected) || expected->target || expected->object ||
+           eq(expected->name, "callback");
   }
   for (Kind *t = actual->base; t; t = t->base) {
     if (t == expected) {
@@ -197,6 +213,10 @@ static Kind *pointer_type(Parser *p, Kind *target) {
 }
 
 static void check(Parser *p, Kind *expected, Kind *actual) {
+  if (expected == &variant && (actual == &string || actual == &integer ||
+                               actual == &real || actual == &boolean)) {
+    return;
+  }
   if (compatible_reference(expected, actual)) {
     return;
   }
@@ -427,6 +447,10 @@ static Value primary(Parser *p) {
     b = host_import(p, n);
   }
   if (!b) {
+    Value standard = standard_constant(p, n);
+    if (standard.type) {
+      return standard;
+    }
     if (!at(p, "(")) {
       missing(p, n);
     }
@@ -671,16 +695,21 @@ static void protected_statement(Parser *p) {
       need(p, ";");
     }
   }
-  if (take(p, "finally")) {
+  int handler = !take(p, "finally");
+  if (!handler) {
     emit(p, "}finally{");
   } else {
     need(p, "except");
     if (at(p, "on")) {
       fail(p, "typed exception handlers unsupported");
     }
-    emit(p, "}catch($error){");
+    p->handlers++;
+    emit(p, "}catch($error:any){");
   }
   sequence(p, "end");
+  if (handler) {
+    p->handlers--;
+  }
   emit(p, "}");
 }
 
@@ -875,17 +904,39 @@ static Kind *named_type(Parser *p, Text n) {
     }
   }
   if (eq(n, "integer") || eq(n, "longint") || eq(n, "byte") || eq(n, "word") ||
-      eq(n, "smallint") || eq(n, "shortint") || eq(n, "cardinal")) {
+      eq(n, "smallint") || eq(n, "shortint") || eq(n, "cardinal") ||
+      eq(n, "longword") || eq(n, "nativeint") || eq(n, "nativeuint") ||
+      eq(n, "int64") || eq(n, "uint64") || eq(n, "tvartype") || eq(n, "tifexception")) {
     return &integer;
   }
-  if (eq(n, "single") || eq(n, "real") || eq(n, "double") || eq(n, "extended")) {
+  if (eq(n, "single") || eq(n, "real") || eq(n, "double") || eq(n, "extended") ||
+      eq(n, "currency")) {
     return &real;
   }
-  if (eq(n, "boolean")) {
+  if (eq(n, "iunknown")) {
+    return &unknown_interface;
+  }
+  if (eq(n, "iinterface")) {
+    return &base_interface;
+  }
+  if (eq(n, "idispatch")) {
+    return &dispatch_interface;
+  }
+  if (eq(n, "variant")) {
+    return &variant;
+  }
+  if (eq(n, "tvariantarray")) {
+    return array_kind(p, &variant, 0, -1);
+  }
+  if (eq(n, "anymethod")) {
+    return callback_kind(p, NULL, &nothing);
+  }
+  if (eq(n, "boolean") || eq(n, "longbool") || eq(n, "bytebool") || eq(n, "wordbool")) {
     return &boolean;
   }
   if (eq(n, "string") || eq(n, "ansistring") || eq(n, "widestring") || eq(n, "char") ||
-      eq(n, "ansichar") || eq(n, "widechar")) {
+      eq(n, "ansichar") || eq(n, "widechar") || eq(n, "unicodestring") ||
+      eq(n, "nativestring") || eq(n, "anystring") || eq(n, "tbtstring")) {
     return &string;
   }
   fail(p, fmt(p, "unknown type %s", n));

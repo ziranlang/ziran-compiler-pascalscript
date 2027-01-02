@@ -33,3 +33,14 @@ routines resolve through the entry script's `.bindings` descriptor. See
 checked casts. `tests/accessors.ps` uses getter and setter methods.
 `tests/pointers.ps` shows typed pointers to variable and array cells.
 Label targets belong to the outer statement list of a routine or program.
+
+## Standard library limits
+
+Scalar declarations use the frontend's shared numeric, string and Boolean
+representations. They do not enforce native storage widths or fixed-point
+currency rounding. Wide integer text conversions reject magnitudes above
+9,007,199,254,740,991 to avoid silently rounding the input. `Variant` supports
+empty, null and scalar values. `TVariantArray` uses ordinary dynamic array
+storage. Interface declarations support references and nil checks. COM
+invocation requires host support and remains unsupported. Exception accessors
+and rethrow operate inside `except` handlers.

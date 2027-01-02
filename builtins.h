@@ -11,11 +11,55 @@ enum {
   PS_SQR = 32,
   PS_PARSE_INT = 64,
   PS_CHR = 128,
-  PS_ORD_CHAR = 256
+  PS_ORD_CHAR = 256,
+  PS_STR_INDEX = 512,
+  PS_REPEAT = 1024,
+  PS_FLOAT = 2048,
+  PS_EXCEPTION_TEXT = 4096,
+  PS_VARIANT = 8192
 };
 
 static void builtin_helpers(Parser *p) {
   unsigned used = p->builtin_flags;
+  if (used & PS_EXCEPTION_TEXT) {
+    emit(p, "function $errorText(code:number,param:string):string{"
+            "const names=['No Error','Cannot Import '+param,'Invalid Type','Internal "
+            "error','Invalid Header',"
+            "'Invalid Opcode','Invalid Opcode Parameter','no Main Proc','Out of Global "
+            "Vars range','Out of Proc Range',"
+            "'Out Of Range','Out Of Stack Range','Type Mismatch','Unexpected End Of "
+            "File','Version error','divide by Zero',"
+            "'Math error','Could not call proc'+(param===''?'':' ('+param+')'),'Out of "
+            "Record Fields Range',"
+            "'Out Of Memory','Exception: '+param,'Null Pointer Exception','Null "
+            "variant error','Interface not supported',param];"
+            "return code>=0&&code<names.length?names[code]:'Unknown error';}");
+  }
+  if (used & PS_VARIANT) {
+    emit(p, "function $varType(v:any):number{if(v===undefined)return "
+            "0;if(v===null)return 1;"
+            "if(typeof v==='boolean')return 11;if(typeof v==='string')return 256;"
+            "if(typeof v==='number')return Number.isInteger(v)?3:5;throw 'unsupported "
+            "variant type';}");
+  }
+  if (used & PS_STR_INDEX) {
+    emit(p, "function $strGet(s:string,i:number):string{if(i<1||i>s.length)throw "
+            "'string index out of range';return s.charAt(i-1);}"
+            "function "
+            "$strSet(c:string,i:number,s:{v:string}):void{$strGet(s.v,i);if(c.length!=="
+            "1)throw 'expected one character';s.v=s.v.slice(0,i-1)+c+s.v.slice(i);}");
+  }
+  if (used & PS_REPEAT) {
+    emit(p, "function $repeat(c:string,n:number):string{let "
+            "r='';while(n>0){if(n%2===1)r+=c;n=Math.floor(n/2);if(n>0)c+=c;}return r;}"
+            "function $pad(s:string,n:number,c:string,left:boolean):string{const "
+            "pad=$repeat(c,n-s.length);return left?pad+s:s+pad;}");
+  }
+  if (used & PS_FLOAT) {
+    emit(p, "function $float(s:string):number{const t=s.trim();const "
+            "x=Number(t);if(t.length===0||!Number.isFinite(x))throw 'invalid "
+            "float';return x;}");
+  }
   /* Use the same Unicode scalar range as #decimal and #$hex literals. */
   if (used & PS_CHR) {
     emit(p, "function $chr(c:number):string{"
@@ -54,17 +98,20 @@ static void builtin_helpers(Parser *p) {
     emit(p, "function $sqr(x:number):number{return x*x;}");
   }
   if (used & PS_PARSE_INT) {
-    /* Reject partial parses and overflow before the accumulator loses precision. */
-    emit(p, "function $parseInt(s:string,d:number,strict:boolean):number{"
+    /* Width 0 selects unsigned wide input. The shared number representation
+     * cannot distinguish adjacent integers past 2^53 - 1. Reject such input. */
+    emit(p, "function $parseInt(s:string,d:number,strict:boolean,width:number):number{"
             "let i=0;while(i<s.length&&s.charCodeAt(i)<=32)i++;"
             "const neg=s.charAt(i)==='-';if(neg||s.charAt(i)==='+')i++;"
             "let base=10;if(s.charAt(i)==='$'){base=16;i++;}"
             "else if(s.slice(i,i+2).toLowerCase()==='0x'){base=16;i+=2;}"
             "let v=0;const first=i;while(i<s.length){const c=s.charCodeAt(i);"
             "const digit=c>=48&&c<=57?c-48:c>=65&&c<=70?c-55:c>=97&&c<=102?c-87:16;"
-            "if(digit>=base)break;v=v*base+digit;if(v>(neg?2147483648:2147483647))"
+            "if(digit>=base)break;v=v*base+digit;if(v>(width===32?(neg?2147483648:"
+            "2147483647):9007199254740991))"
             "break;i++;}"
-            "if(i===first||i!==s.length){if(strict)throw 'invalid integer';return d;}"
+            "if(i===first||i!==s.length||(width===0&&neg)){if(strict)throw 'invalid "
+            "integer';return d;}"
             "return neg?-v:v;}");
   }
 }
@@ -78,7 +125,126 @@ typedef struct {
   unsigned helper;
 } PsBuiltin;
 
+/* Delphi TVarType tags and the RemObjects TIFException enumeration. */
+static Value standard_constant(Parser *p, Text n) {
+  static const struct {
+    Text name;
+    int code;
+  } constants[] = {
+      {"varempty", 0},
+      {"varnull", 1},
+      {"varsmallint", 2},
+      {"varinteger", 3},
+      {"varsingle", 4},
+      {"vardouble", 5},
+      {"varcurrency", 6},
+      {"vardate", 7},
+      {"varolestr", 8},
+      {"vardispatch", 9},
+      {"varerror", 10},
+      {"varboolean", 11},
+      {"varvariant", 12},
+      {"varunknown", 13},
+      {"varshortint", 16},
+      {"varbyte", 17},
+      {"varword", 18},
+      {"varlongword", 19},
+      {"varint64", 20},
+      {"varstrarg", 72},
+      {"varany", 257},
+      {"varstring", 256},
+      {"vartypemask", 4095},
+      {"vararray", 8192},
+      {"varbyref", 16384},
+      {"varustring", 258},
+      {"ernoerror", 0},
+      {"ercannotimport", 1},
+      {"erinvalidtype", 2},
+      {"erinternalerror", 3},
+      {"erinvalidheader", 4},
+      {"erinvalidopcode", 5},
+      {"erinvalidopcodeparameter", 6},
+      {"ernomainproc", 7},
+      {"eroutofglobalvarsrange", 8},
+      {"eroutofprocrange", 9},
+      {"eroutofrange", 10},
+      {"eroutofstackrange", 11},
+      {"ertypemismatch", 12},
+      {"erunexpectedeof", 13},
+      {"erversionerror", 14},
+      {"erdividebyzero", 15},
+      {"ermatherror", 16},
+      {"ercouldnotcallproc", 17},
+      {"eroutofrecordrange", 18},
+      {"eroutofmemory", 19},
+      {"erexception", 20},
+      {"ernullpointerexception", 21},
+      {"ernullvarianterror", 22},
+      {"erinterfacenotsupported", 23},
+      {"ercustomerror", 24},
+  };
+
+  for (size_t i = 0; i < sizeof constants / sizeof *constants; i++) {
+    if (eq(n, constants[i].name)) {
+      return value(&integer, fmt(p, "%d", constants[i].code));
+    }
+  }
+  if (eq(n, "unassigned") || eq(n, "null")) {
+    if (take(p, "(")) {
+      need(p, ")");
+    }
+    return value(&variant, eq(n, "null") ? "null" : "undefined");
+  }
+  if (p->handlers && (eq(n, "exceptiontype") || eq(n, "exceptionparam"))) {
+    if (take(p, "(")) {
+      need(p, ")");
+    }
+    if (eq(n, "exceptiontype")) {
+      return value(
+          &integer,
+          "(typeof $error==='string'?($error==='division by zero'?15:20):$error.code)");
+    }
+    return value(&string, "(typeof $error==='string'?$error:$error.param)");
+  }
+  if (eq(n, "pi")) {
+    if (take(p, "(")) {
+      need(p, ")");
+    }
+    return value(&real, "3.141592653589793");
+  }
+  return (Value){0};
+}
+
 static const PsBuiltin ps_builtins[] = {
+    {"exceptiontostring", "is", &string, "$errorText(%s,%s)", PS_EXCEPTION_TEXT},
+    {"raiseexception", "is", &nothing, "throw {code:%s,param:%s}", 0},
+    {"varisempty", "V", &boolean, "(%s===undefined)", 0},
+    {"varisclear", "V", &boolean, "(%s===undefined)", 0},
+    {"varisnull", "V", &boolean, "(%s===null)", 0},
+    {"vartype", "V", &integer, "$varType(%s)", PS_VARIANT},
+    {"strtoint64", "s", &integer, "$parseInt(%s,0,true,64)", PS_PARSE_INT},
+    {"strtoint64def", "si", &integer, "$parseInt(%s,%s,false,64)", PS_PARSE_INT},
+    {"strtouint64", "s", &integer, "$parseInt(%s,0,true,0)", PS_PARSE_INT},
+    {"strtouint64def", "si", &integer, "$parseInt(%s,%s,false,0)", PS_PARSE_INT},
+    {"assigned", "p", &boolean, "(%s!=null)", 0},
+    {"getarraylength", "A", &integer, "(%s).length", 0},
+    {"uinttostr", "i", &string, "String(%s)", 0},
+    {"int64tostr", "i", &string, "String(%s)", 0},
+    {"uint64tostr", "i", &string, "String(%s)", 0},
+    {"strget", "vi", &string, "$strGet((%s).v,%s)", PS_STR_INDEX},
+    {"strget2", "si", &string, "$strGet(%s,%s)", PS_STR_INDEX},
+    {"wstrget", "vi", &string, "$strGet((%s).v,%s)", PS_STR_INDEX},
+    {"strset", "siv", &nothing, "$strSet(%s,%s,%s)", PS_STR_INDEX},
+    {"wstrset", "siv", &nothing, "$strSet(%s,%s,%s)", PS_STR_INDEX},
+    {"ansiuppercase", "s", &string, "(%s).toUpperCase()", 0},
+    {"ansilowercase", "s", &string, "(%s).toLowerCase()", 0},
+    {"int", "n", &real, "Math.trunc(%s)", 0},
+    {"strtofloat", "s", &real, "$float(%s)", PS_FLOAT},
+    {"padl", "si", &string, "$pad(%s,%s,' ',true)", PS_REPEAT},
+    {"padr", "si", &string, "$pad(%s,%s,' ',false)", PS_REPEAT},
+    {"padz", "si", &string, "$pad(%s,%s,'0',true)", PS_REPEAT},
+    {"replicate", "si", &string, "$repeat((%s).charAt(0),%s)", PS_REPEAT},
+    {"stringofchar", "si", &string, "$repeat((%s).charAt(0),%s)", PS_REPEAT},
     {"copy", "sii", &string, "$copy(%s,%s,%s)", PS_COPY},
     {"pos", "ss", &integer, "$pos(%s,%s)", PS_POS},
     {"delete", "vii", &nothing, "$delete(%s,%s,%s)", PS_DELETE},
@@ -91,8 +257,8 @@ static const PsBuiltin ps_builtins[] = {
     {"high", "a", &integer, NULL, 0},
     {"inttostr", "i", &string, "String(%s)", 0},
     {"floattostr", "n", &string, "String(%s)", 0},
-    {"strtoint", "s", &integer, "$parseInt(%s,0,true)", PS_PARSE_INT},
-    {"strtointdef", "si", &integer, "$parseInt(%s,%s,false)", PS_PARSE_INT},
+    {"strtoint", "s", &integer, "$parseInt(%s,0,true,32)", PS_PARSE_INT},
+    {"strtointdef", "si", &integer, "$parseInt(%s,%s,false,32)", PS_PARSE_INT},
     {"chr", "i", &string, "$chr(%s)", PS_CHR},
     {"ord", "o", &integer, "(%s)", 0},
     {"integer", "o", &integer, "((%s)|0)", 0},
@@ -152,6 +318,20 @@ static Value builtin_call(Parser *p, const PsBuiltin *fn) {
         fail(p, fmt(p, "expected numeric argument to %s", fn->name));
       }
       break;
+    case 'V':
+      check(p, &variant, x.type);
+      break;
+    case 'p':
+      if (!interface_type(x.type) && !x.type->target && !x.type->object &&
+          !eq(x.type->name, "callback") && x.type != &nil_type) {
+        fail(p, "expected reference");
+      }
+      break;
+    case 'A':
+      if (!x.type->element) {
+        fail(p, "expected array");
+      }
+      break;
     case 'a':
       if (x.type != &string && !x.type->element) {
         fail(p, "expected string or array");
@@ -209,6 +389,13 @@ static Value builtin(Parser *p, Text n) {
 }
 
 static int builtin_statement(Parser *p, Text n) {
+  if (p->handlers && eq(n, "raiselastexception")) {
+    if (take(p, "(")) {
+      need(p, ")");
+    }
+    emit(p, "throw $error;");
+    return 1;
+  }
   const PsBuiltin *fn = builtin_find(n);
   if (!fn || fn->result != &nothing) {
     return 0;
